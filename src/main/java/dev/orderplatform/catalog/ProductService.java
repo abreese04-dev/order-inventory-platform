@@ -4,6 +4,8 @@ import dev.orderplatform.common.ApiException;
 import dev.orderplatform.common.PageResponse;
 import java.time.Clock;
 import java.time.Instant;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,7 @@ public class ProductService {
         }
     }
 
+    @CacheEvict(cacheNames = "products", key = "#id")
     @Transactional
     public ProductResponse update(long id, UpdateProductRequest request) {
         Product product = products.findById(id).orElseThrow(() -> ApiException.notFound("Product", id));
@@ -45,6 +48,7 @@ public class ProductService {
         return ProductResponse.from(product);
     }
 
+    @Cacheable(cacheNames = "products", key = "#id")
     @Transactional(readOnly = true)
     public ProductResponse get(long id) {
         return products.findById(id)
