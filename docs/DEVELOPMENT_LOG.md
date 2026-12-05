@@ -95,6 +95,36 @@ Redis is a cache with a database fallback and Kafka is buffered by the outbox, s
 out of a load balancer. `/actuator/health/readiness` includes only `readinessState` and `db`; Redis and Kafka
 status remain visible in the full `/actuator/health` (admin).
 
+### D11. Transactional outbox for Kafka events (Milestone 5)
+`OrderPlaced` / `OrderCancelled` rows are inserted into `outbox_events` by `OutboxWriter` **in the same transaction** as
+the order change (`@Transactional(propagation = MANDATORY)` so it can't be called outside one). `OutboxPublisher`
+polls every 500 ms: `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 100`, sends asynchronously, waits for acks in order, marks
+acknowledged rows `published_at`, and on the first failure records `attempts`/`last_error` and stops the batch.
+- *Why not send to Kafka in the request?* "Commit DB, then send" loses events if the process dies between the two;
+  "send, then commit" publishes events for orders that rolled back. The outbox makes both atomic with one DB commit.
+- *Delivery guarantee:* at-least-once (a crash after the ack but before the UPDATE re-sends). Consumers deduplicate.
+- *Kafka down:* producer `max.block.ms=5000`, `delivery.timeout.ms=10000`; if a send fails synchronously the batch stops
+  immediately so the publisher doesn't block once per row. Orders keep succeeding because they only touch PostgreSQL.
+- *Multiple instances:* `SKIP LOCKED` lets instances share the work without sending the same row concurrently.
+- *Ordering:* key = order id → one partition per order; oldest-first; batch stops at the first failure. Cross-instance
+  ordering is not strictly guaranteed, which is acceptable because the consumer's status compare-and-set makes
+  out-of-order `OrderPlaced` after `OrderCancelled` harmless.
+- *Growth:* published rows are deleted after 7 days by an hourly job; a partial index covers only unpublished rows.
+- *Rejected:* Debezium/CDC (an extra platform to run for one table); Kafka transactions (don't span PostgreSQL).
+- Implementation note: the outbox uses `JdbcClient` rather than JPA — it needs `FOR UPDATE SKIP LOCKED`, a `jsonb`
+  cast and bulk updates, which are clearer in SQL. `JpaTransactionManager` shares the same connection/transaction.
+
+### D12. Idempotent consumer and error handling (Milestone 5)
+`FulfillmentConsumer` (Kafka listener, group `fulfillment`, 3 threads for 3 partitions) parses the event and calls
+`FulfillmentService.handle`, which inserts the event id into `processed_events` (`ON CONFLICT DO NOTHING`) and confirms
+the order with the compare-and-set UPDATE — **in one transaction**. Duplicate → 0 rows inserted → skipped.
+Error handling (`DefaultErrorHandler`):
+- malformed JSON → not retryable → `order-events.DLT` immediately;
+- database unavailable → retry the same record every 2 s indefinitely (an outage shouldn't fill the DLT);
+- anything else (e.g. `OrderPlaced` for an order that doesn't exist) → 3 retries at 200/400/800 ms → DLT.
+Retries are blocking per partition; non-blocking retry topics were rejected as more moving parts and they break
+per-order ordering.
+
 ---
 
 ## 3. Mistakes caught by tests (and what they teach)

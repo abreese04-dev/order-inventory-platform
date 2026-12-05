@@ -6,6 +6,7 @@ import dev.orderplatform.catalog.Product;
 import dev.orderplatform.catalog.ProductRepository;
 import dev.orderplatform.common.ApiException;
 import dev.orderplatform.common.PageResponse;
+import dev.orderplatform.outbox.OutboxWriter;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
@@ -31,14 +32,16 @@ public class OrderService {
     private final OrderRepository orders;
     private final ProductRepository products;
     private final InventoryService inventoryService;
+    private final OutboxWriter outbox;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
     public OrderService(OrderRepository orders, ProductRepository products, InventoryService inventoryService,
-                        PlatformTransactionManager transactionManager, Clock clock) {
+                        OutboxWriter outbox, PlatformTransactionManager transactionManager, Clock clock) {
         this.orders = orders;
         this.products = products;
         this.inventoryService = inventoryService;
+        this.outbox = outbox;
         this.transaction = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
@@ -90,6 +93,8 @@ public class OrderService {
                         "Insufficient stock for product " + item.getProductId());
             }
         }
+        // Same transaction: the event exists if and only if the order does.
+        publish(OrderEvent.of(OrderEvent.ORDER_PLACED, order, now));
         return OrderResponse.from(order);
     }
 
@@ -103,7 +108,13 @@ public class OrderService {
         for (OrderItem item : order.getItems()) {
             inventoryService.release(item.getProductId(), item.getQuantity());
         }
-        return OrderResponse.from(orders.findWithItemsById(orderId).orElseThrow());
+        Order cancelled = orders.findWithItemsById(orderId).orElseThrow();
+        publish(OrderEvent.of(OrderEvent.ORDER_CANCELLED, cancelled, clock.instant()));
+        return OrderResponse.from(cancelled);
+    }
+
+    private void publish(OrderEvent event) {
+        outbox.append(event.eventId(), event.orderId().toString(), event.eventType(), event);
     }
 
     @Transactional(readOnly = true)

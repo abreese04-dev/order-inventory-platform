@@ -135,7 +135,7 @@ Event envelope (JSON, Kafka key = orderId so all events for one order go to the 
 
 - Passwords hashed with BCrypt. JWT (HS256) signed with a secret from `APP_JWT_SECRET` (≥ 32 bytes);
   15-minute expiry; `sub` = user id, `role` claim.
-- Stateless sessions, CSRF disabled (no cookies), method-level role checks on admin endpoints.
+- Stateless sessions, CSRF disabled (no cookies). All URL authorization rules (public reads, ADMIN-only writes and metrics) are declared in one place, `SecurityConfig`.
 - Object-level authorization: orders are always loaded by `(id, user_id)` for customers.
 - Admin account is created at startup only when `APP_BOOTSTRAP_ADMIN_EMAIL`/`_PASSWORD` are set.
 
@@ -144,9 +144,8 @@ Event envelope (JSON, Kafka key = orderId so all events for one order go to the 
 | # | Milestone | Done when |
 |---|---|---|
 | 0 | Design, CLAUDE.md, build scaffold | `./mvnw test` passes on an empty app |
-| 1 | Minimal end-to-end: catalog, inventory, order creation in one transaction, validation, Problem Details | unit + Testcontainers ITs green; app runs against Compose Postgres |
-| 2 | Authentication & authorization (JWT, roles, ownership) | auth boundary ITs green |
-| 3 | Idempotency, concurrency (oversell, cancel/confirm race), cancellation | concurrency ITs green |
+| 1–2 | Minimal end-to-end **including auth** (orders belong to users, so auth could not wait): catalog, inventory, order creation in one transaction, idempotency, cancellation, validation, Problem Details, JWT roles and ownership | unit + Testcontainers ITs green |
+| 3 | Concurrency verification: oversell, deadlock-free multi-item orders, concurrent duplicate keys, concurrent cancels, restock races | concurrency ITs green, repeated runs stable |
 | 4 | Redis caching with outage fallback | cache hit/evict + Redis-down ITs green |
 | 5 | Outbox → Kafka → idempotent fulfillment consumer with retries + DLT | end-to-end event ITs green |
 | 6 | Dockerfile, full Compose stack, GitHub Actions CI | `docker compose up` works; CI workflow runs `./mvnw verify` |

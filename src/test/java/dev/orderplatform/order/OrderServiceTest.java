@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -20,8 +22,11 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import dev.orderplatform.outbox.OutboxWriter;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -36,14 +41,19 @@ class OrderServiceTest {
     private final OrderRepository orders = mock(OrderRepository.class);
     private final ProductRepository products = mock(ProductRepository.class);
     private final InventoryService inventory = mock(InventoryService.class);
+    private final OutboxWriter outbox = mock(OutboxWriter.class);
     private OrderService service;
 
     @BeforeEach
     void setUp() {
-        service = new OrderService(orders, products, inventory, mock(PlatformTransactionManager.class),
+        service = new OrderService(orders, products, inventory, outbox, mock(PlatformTransactionManager.class),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         when(orders.findByUserIdAndIdempotencyKey(anyLong(), any())).thenReturn(Optional.empty());
-        when(orders.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(orders.saveAndFlush(any())).thenAnswer(invocation -> {
+            Order order = invocation.getArgument(0);
+            ReflectionTestUtils.setField(order, "id", UUID.randomUUID()); // what Hibernate does on persist
+            return order;
+        });
     }
 
     @Test
@@ -59,6 +69,10 @@ class OrderServiceTest {
         InOrder lockOrder = inOrder(inventory);
         lockOrder.verify(inventory).reserve(2L, 1);
         lockOrder.verify(inventory).reserve(5L, 2);
+        ArgumentCaptor<OrderEvent> event = ArgumentCaptor.forClass(OrderEvent.class);
+        verify(outbox).append(any(), any(), eq(OrderEvent.ORDER_PLACED), event.capture());
+        assertThat(event.getValue().totalCents()).isEqualTo(1600);
+        assertThat(event.getValue().items()).extracting(OrderEvent.Item::productId).containsExactly(2L, 5L);
     }
 
     @Test
@@ -70,6 +84,7 @@ class OrderServiceTest {
         assertThatThrownBy(() -> service.placeOrder(USER, "k1", request(line(1L, 1), line(2L, 1))))
                 .isInstanceOf(ApiException.class)
                 .extracting("code").isEqualTo("insufficient-stock");
+        verify(outbox, never()).append(any(), any(), any(), any());
     }
 
     @Test
@@ -118,7 +133,7 @@ class OrderServiceTest {
         PlaceOrderRequest request = request(line(1L, 1));
         Order winner = new Order(USER, "k1", RequestHasher.hash(request), NOW);
         when(products.findAllById(any())).thenReturn(List.of(product(1L, 100)));
-        when(orders.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("uq_orders_user_idempotency_key"));
+        doThrow(new DataIntegrityViolationException("uq_orders_user_idempotency_key")).when(orders).saveAndFlush(any());
         when(orders.findByUserIdAndIdempotencyKey(USER, "k1"))
                 .thenReturn(Optional.empty())       // pre-check: nobody has the key yet
                 .thenReturn(Optional.of(winner));   // after our insert lost the race
