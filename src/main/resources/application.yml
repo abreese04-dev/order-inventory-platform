@@ -1,0 +1,59 @@
+spring:
+  application:
+    name: order-platform
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/orders}
+    username: ${DB_USER:orders}
+    # Dev-only default matching docker-compose.yml. Override DB_PASSWORD in any real environment.
+    password: ${DB_PASSWORD:orders-dev-only}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+      connection-timeout: 3000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        # Loads lazy collections (order items) for a whole page in one query instead of N.
+        default_batch_fetch_size: 50
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+    redis:
+      repositories:
+        enabled: false
+
+server:
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        # Readiness = "can this instance serve orders?". Only PostgreSQL is required: Redis is a cache with a DB
+        # fallback, and Kafka is buffered by the outbox. Their status still shows in /actuator/health.
+        readiness:
+          include: readinessState,db
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+app:
+  jwt:
+    # Required: at least 32 bytes. No default on purpose, so a deployment cannot silently use a known key.
+    secret: ${APP_JWT_SECRET}
+    ttl: 15m
+  bootstrap-admin:
+    email: ${APP_BOOTSTRAP_ADMIN_EMAIL:}
+    password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
