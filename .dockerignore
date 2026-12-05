@@ -1,0 +1,10 @@
+# Only .mvn/, mvnw, pom.xml and src/ are needed to build the image.
+.git
+.github
+.idea
+.vscode
+*.iml
+target
+docs
+scripts
+.env

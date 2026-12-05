@@ -3,7 +3,8 @@
 # Run from an Ubuntu terminal (from the repo root):  sudo bash scripts/wsl-dev-setup.sh
 set -euo pipefail
 
-TARGET_USER="${SUDO_USER:-breeseaa}"
+# The account that will run docker: whoever invoked sudo.
+TARGET_USER="${SUDO_USER:?run this script with sudo from your normal user account}"
 
 # Docker Engine + Compose plugin via Docker's official install script
 curl -fsSL https://get.docker.com -o /tmp/get-docker.sh

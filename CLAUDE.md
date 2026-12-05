@@ -80,6 +80,7 @@ Actions · k6 (benchmarks, run via Docker).
 ./mvnw test                 # unit tests only (no Docker needed)
 ./mvnw verify               # unit + integration tests (Docker required)
 docker compose up --build   # full local stack on http://localhost:8080 (Swagger UI: /swagger-ui.html)
+scripts/smoke-test.sh       # end-to-end check against the running stack (CI runs it too)
 bench/run-all.sh            # benchmarks (see docs/BENCHMARKS.md)
 ```
 

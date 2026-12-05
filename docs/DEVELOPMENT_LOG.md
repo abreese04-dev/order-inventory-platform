@@ -148,6 +148,45 @@ owner's Windows 11 machine).
 
 **Stability:** the same command was run 5 times in a row on 2026-12-04: 5/5 green.
 
+### D14. Container image, Compose stack and CI (Milestone 6)
+**Dockerfile** (multi-stage):
+- Build stage `eclipse-temurin:21-jdk` runs `./mvnw package -DskipTests` with a BuildKit cache mount for `~/.m2`, so
+  dependencies are downloaded once per machine but never stored in an image layer. Tests are skipped in the image build
+  because the integration tests need Docker themselves; CI runs them as a separate job.
+- Runtime stage `eclipse-temurin:21-jre-alpine`: JRE only (no JDK, Maven or sources), runs as an unprivileged `app`
+  user. Exec-form `ENTRYPOINT` makes `java` PID 1, so `docker stop`'s SIGTERM reaches the JVM and triggers Spring's
+  graceful shutdown. `-XX:MaxRAMPercentage=75` because the JVM's default heap is only 25% of the container limit.
+- *Rejected:* Spring Boot layered-jar extraction (better layer caching on redeploys, but more Dockerfile to explain
+  for no measurable benefit here); Jib / buildpacks (another tool instead of a readable Dockerfile).
+
+**docker-compose.yml**: PostgreSQL 17, Redis 7, Kafka 4.2.2 (single KRaft node) and the app, each with a health check.
+The app starts only after the three dependencies are healthy, and its own health check is
+`/actuator/health/readiness`, so `docker compose up --wait` returns only when the app can actually serve orders.
+- Kafka has two client listeners: `kafka:19092` for containers and `localhost:<KAFKA_HOST_PORT>` for tools on the
+  host. A Kafka client connects to whatever address the broker *advertises*, so one address can't serve both.
+- Credentials are labelled dev-only defaults, overridable through environment variables. Host ports are overridable
+  (`POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `KAFKA_HOST_PORT`, `APP_HOST_PORT`) because the owner's machine already
+  had another project's PostgreSQL and Redis on 5432/6379.
+
+**scripts/smoke-test.sh**: drives the running stack over HTTP — readiness, bootstrap-admin login, create a product
+(5 units), register a customer, place an order (stock → 3), then poll until the order is `CONFIRMED`, which proves the
+outbox → Kafka → consumer path works inside Compose, not just in Testcontainers.
+
+**GitHub Actions** (`.github/workflows/ci.yml`), on pushes to `main`, pull requests and manual runs, two parallel jobs:
+1. `./mvnw -B -ntp verify` on `ubuntu-latest` with Temurin 21 and the Maven cache. Testcontainers uses the runner's
+   Docker engine. Surefire/Failsafe reports are uploaded when it fails.
+2. `docker compose up --build --wait`, then the smoke test; service logs are printed on failure; the stack is always
+   torn down.
+
+**Verified locally on 2026-12-05** (WSL2 Ubuntu, Docker Engine 29.10.1, Compose v5.8.1, on the owner's Windows 11
+machine), with host ports moved to 15432/16379/19092/18080:
+- `docker compose up --build --detach --wait` → all four services healthy; app started in 19.5 s.
+- `scripts/smoke-test.sh http://localhost:18080` → PASS (order placed, stock 5 → 3, order `CONFIRMED`). Run twice.
+- `/swagger-ui.html` → 302 → 200; `/v3/api-docs` → 200.
+- `docker compose stop app` → log shows "Commencing graceful shutdown" … "Graceful shutdown complete".
+- Container runs as `uid=100(app)`.
+- `shellcheck` (smoke script), `actionlint` (workflow), `docker compose config` → clean.
+
 ---
 
 ## 3. Mistakes caught by tests (and what they teach)
@@ -159,6 +198,8 @@ owner's Windows 11 machine).
 | First integration run (Hibernate `ddl-auto: validate`) | Migration declared `request_hash CHAR(64)` but the entity maps `String` → `VARCHAR` | Column changed to `VARCHAR(64)`. V1 had never been applied to a persistent database, so it was edited in place; after the first real deployment, schema changes must be new migrations only. Lesson: `validate` mode is what catches entity/schema drift at startup. |
 | First integration run | `/actuator/health` 503 because Redis was DOWN | Readiness group (D10). |
 | Code review while writing | `@Modifying(clearAutomatically = true)` on the stock reservation would detach the just-persisted order inside the same transaction | Reservation query does not clear the persistence context; queries that do clear are followed by an explicit re-read. |
+| Preparing CI (Milestone 6) | `mvnw` was committed with file mode `100644` (created on Windows). It runs locally, but `./mvnw` on a Linux CI runner fails with "permission denied" | `git update-index --chmod=+x mvnw`; same for `scripts/smoke-test.sh`. |
+| `shellcheck` on the smoke test | `curl ... \| grep -q` under `set -o pipefail`: `grep -q` exits at the first match, `curl` can then die of SIGPIPE, and the pipeline fails at random even though the app is up (SC2337) | Parse the full response instead of grepping it. |
 
 ---
 
@@ -171,6 +212,7 @@ owner's Windows 11 machine).
 | 3 | Concurrency verification | Done | `ConcurrencyIT` (5 races, 5/5 repeated runs, mutation check — D13) |
 | 4 | Redis cache with outage fallback | Done | `ProductCacheIT`, `RedisUnavailableIT`, `CacheErrorHandlerTest` |
 | 5 | Outbox → Kafka → idempotent consumer | Done | `OutboxFulfillmentIT`, `KafkaOutageRecoveryIT`, `ConsumerErrorHandlingConfigTest` |
-| 6–8 | Compose + CI, benchmarks, README/review | Not started | |
+| 6 | Dockerfile, Compose stack, CI | Done locally; *first GitHub Actions run pending* | D14: Compose stack + smoke test verified locally; workflow passes `actionlint` |
+| 7–8 | Benchmarks, README/review | Not started | |
 
 All of the above verified together on 2026-12-04: `./mvnw verify` in WSL → 20 unit + 42 integration tests, 0 failures.
