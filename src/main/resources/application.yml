@@ -24,6 +24,10 @@ spring:
       pageable:
         max-page-size: 100
     redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 250ms
+      connect-timeout: 250ms
       repositories:
         enabled: false
 
@@ -50,6 +54,8 @@ springdoc:
     path: /swagger-ui.html
 
 app:
+  cache:
+    product-ttl: ${PRODUCT_CACHE_TTL:10m}
   jwt:
     # Required: at least 32 bytes. No default on purpose, so a deployment cannot silently use a known key.
     secret: ${APP_JWT_SECRET}
