@@ -212,7 +212,7 @@ machine), with host ports moved to 15432/16379/19092/18080:
 | 3 | Concurrency verification | Done | `ConcurrencyIT` (5 races, 5/5 repeated runs, mutation check — D13) |
 | 4 | Redis cache with outage fallback | Done | `ProductCacheIT`, `RedisUnavailableIT`, `CacheErrorHandlerTest` |
 | 5 | Outbox → Kafka → idempotent consumer | Done | `OutboxFulfillmentIT`, `KafkaOutageRecoveryIT`, `ConsumerErrorHandlingConfigTest` |
-| 6 | Dockerfile, Compose stack, CI | Done locally; *first GitHub Actions run pending* | D14: Compose stack + smoke test verified locally; workflow passes `actionlint` |
+| 6 | Dockerfile, Compose stack, CI | Done | D14; first GitHub Actions run (#47556643440, 2026-12-05, commit `b599282`) green: verify job 20 unit + 42 integration tests in 2m25s, Compose smoke-test job PASS in 1m28s |
 | 7–8 | Benchmarks, README/review | Not started | |
 
 All of the above verified together on 2026-12-04: `./mvnw verify` in WSL → 20 unit + 42 integration tests, 0 failures.
