@@ -125,6 +125,29 @@ Error handling (`DefaultErrorHandler`):
 Retries are blocking per partition; non-blocking retry topics were rejected as more moving parts and they break
 per-order ordering.
 
+### D13. Concurrency verification through real parallel HTTP (Milestone 3)
+`ConcurrencyIT` fires N requests at the running app through a ready/start latch pair (`race(...)`): every thread
+parks on the start gate, then all are released at once so the requests genuinely overlap in PostgreSQL. It goes
+through HTTP rather than calling services directly so the whole stack (transactions, exception translation, error
+mapping) is under test. The five races and what each one proves:
+
+| Test | Race | Guarantee under test |
+|---|---|---|
+| `concurrentOrdersNeverOversellStock` | 50 buyers, 10 units | conditional `UPDATE ... WHERE available_quantity >= :q` (D2): exactly 10 × 201, 40 × 409 `insufficient-stock`, stock 0, ordered quantity = 10 |
+| `concurrentMultiItemOrdersInOppositeOrderNeverDeadlock` | 40 two-item orders, half listing A,B and half B,A | ascending-`product_id` lock order (D3): all 201, exact final stock |
+| `concurrentDuplicateIdempotencyKeyCreatesExactlyOneOrder` | 20 requests, same key and body | `UNIQUE (user_id, idempotency_key)` + replay after rollback (D4): one 201, 19 × 200 with `Idempotent-Replayed: true`, one order row, stock reserved once |
+| `concurrentCancellationsRestoreStockAtMostOnce` | 10 cancels of one order (plus the fulfillment consumer racing to confirm) | compare-and-set transition (D5): at most one cancel wins; stock is restored exactly once, or not at all if confirmation won |
+| `concurrentRestocksAndOrdersKeepInventoryConsistent` | 20 `+1` restocks vs 20 one-unit orders on an empty product | no lost updates: final stock = restocks − successful orders, never negative |
+
+**Does the test actually catch the bug?** Checked by mutation on 2026-12-04: with the `.sorted(...)` call removed from
+`OrderService.createOrder`, one `ConcurrencyIT` run failed `concurrentMultiItemOrdersInOppositeOrderNeverDeadlock`
+(several 500 responses; the log showed 116 `ERROR: deadlock detected` lines, surfaced by Spring as
+`CannotAcquireLockException`). With the sort restored the test passes. Command:
+`./mvnw verify -Dtest=NONE -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=ConcurrencyIT` (in WSL2 Ubuntu on the
+owner's Windows 11 machine).
+
+**Stability:** the same command was run 5 times in a row on 2026-12-04: 5/5 green.
+
 ---
 
 ## 3. Mistakes caught by tests (and what they teach)
@@ -144,4 +167,10 @@ per-order ordering.
 | # | Milestone | Status | Evidence |
 |---|---|---|---|
 | 0 | Design, CLAUDE.md, scaffold | Done | `CLAUDE.md`, `docs/DESIGN.md` |
-| 1–2 | Minimal end-to-end + auth | *in verification* | |
+| 1–2 | Minimal end-to-end + auth | Done | `AuthIT`, `CatalogIT`, `OrderIT`, unit tests |
+| 3 | Concurrency verification | Done | `ConcurrencyIT` (5 races, 5/5 repeated runs, mutation check — D13) |
+| 4 | Redis cache with outage fallback | Done | `ProductCacheIT`, `RedisUnavailableIT`, `CacheErrorHandlerTest` |
+| 5 | Outbox → Kafka → idempotent consumer | Done | `OutboxFulfillmentIT`, `KafkaOutageRecoveryIT`, `ConsumerErrorHandlingConfigTest` |
+| 6–8 | Compose + CI, benchmarks, README/review | Not started | |
+
+All of the above verified together on 2026-12-04: `./mvnw verify` in WSL → 20 unit + 42 integration tests, 0 failures.
