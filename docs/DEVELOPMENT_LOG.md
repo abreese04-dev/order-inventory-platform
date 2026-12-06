@@ -213,6 +213,7 @@ machine), with host ports moved to 15432/16379/19092/18080:
 | 4 | Redis cache with outage fallback | Done | `ProductCacheIT`, `RedisUnavailableIT`, `CacheErrorHandlerTest` |
 | 5 | Outbox → Kafka → idempotent consumer | Done | `OutboxFulfillmentIT`, `KafkaOutageRecoveryIT`, `ConsumerErrorHandlingConfigTest` |
 | 6 | Dockerfile, Compose stack, CI | Done | D14; first GitHub Actions run (#47556643440, 2026-12-05, commit `b599282`) green: verify job 20 unit + 42 integration tests in 2m25s, Compose smoke-test job PASS in 1m28s |
-| 7–8 | Benchmarks, README/review | Not started | |
+| 7 | Benchmarks | Not started | |
+| 8 | README, interview study guide, final review | README done; study guide and review not started | README claims each map to a named test; its curl walkthrough was run verbatim against a fresh `docker compose` stack on 2026-12-06 and every response matched the text. Untested behaviour is listed under "Known limitations". |
 
 All of the above verified together on 2026-12-04: `./mvnw verify` in WSL → 20 unit + 42 integration tests, 0 failures.
